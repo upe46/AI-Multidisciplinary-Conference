@@ -769,6 +769,55 @@ select:focus {
   border-color: var(--primary-color);
 }
 
+/* Quick conference commands */
+.quick-commands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.quick-cmd {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.28rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid #D1D5DB;
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.quick-cmd:hover:not(:disabled) {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.quick-cmd.summary {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: white;
+}
+
+.quick-cmd.summary:hover:not(:disabled) {
+  color: white;
+  filter: brightness(1.08);
+}
+
+.quick-cmd:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.system-note {
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
 .chat-input-row {
   display: flex;
   align-items: flex-end;

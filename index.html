@@ -116,11 +116,11 @@
               <button type="button" id="toggle-key-visibility-btn" class="text-link-btn">表示切替</button>
             </div>
             <div class="api-key-input-wrapper">
-              <input type="password" id="api-key-input" placeholder="AIzaSy... (Gemini APIキーを入力)" autocomplete="off">
-              <button type="button" id="save-key-btn" class="btn-save-key">保存</button>
+              <input type="password" id="api-key-input" placeholder="共通APIキー設定済み（入力不要）" autocomplete="off">
+              <button type="button" id="save-key-btn" class="btn-save-key saved">設定済 ✓</button>
             </div>
             <p class="api-key-hint">
-              ※ キーはブラウザ内にのみ安全に保存されます。<a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio</a> で無料で取得できます。
+              ※ 共通APIキーが事前設定されているため入力不要でそのまま利用できます。個別のキーを使用したい場合のみ入力・変更してください。
             </p>
           </div>
 
@@ -176,6 +176,12 @@
               <select id="target-select" class="target-select">
                 <!-- Populated dynamically via JS -->
               </select>
+              <div class="quick-commands" role="group" aria-label="カンファレンス操作">
+                <button type="button" id="cmd-continue-btn" class="quick-cmd" data-command="続けて" title="直前の議論から再開">▶ 続けて</button>
+                <button type="button" id="cmd-objection-btn" class="quick-cmd" data-command="反対意見" title="現在の結論への反証・別解釈を検討">⚖ 反対意見</button>
+                <button type="button" id="cmd-add-expert-btn" class="quick-cmd" data-command="専門家追加" title="必要な専門職AIを追加">＋ 専門家追加</button>
+                <button type="button" id="cmd-summary-btn" class="quick-cmd summary" data-command="まとめて" title="議論を終了し合意事項・未解決事項を整理">📝 まとめて</button>
+              </div>
             </div>
             <div class="chat-input-row">
               <button id="mic-btn" class="btn-icon" title="音声入力">
@@ -192,10 +198,10 @@
     </div>
   </div>
 
-  <script src="js/scenarios.js?v=2"></script>
-  <script src="js/api.js?v=2"></script>
-  <script src="js/speech.js?v=2"></script>
-  <script src="js/ui.js?v=2"></script>
-  <script src="js/app.js?v=2"></script>
+  <script src="js/scenarios.js?v=3"></script>
+  <script src="js/api.js?v=3"></script>
+  <script src="js/speech.js?v=3"></script>
+  <script src="js/ui.js?v=3"></script>
+  <script src="js/app.js?v=3"></script>
 </body>
 </html>

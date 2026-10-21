@@ -44,6 +44,7 @@ function setInputEnabled(enabled) {
   const sendBtn = document.getElementById('send-btn');
   if (msgInput) msgInput.disabled = !enabled;
   if (sendBtn) sendBtn.disabled = !enabled;
+  document.querySelectorAll('.quick-cmd').forEach(btn => { btn.disabled = !enabled; });
   isSending = !enabled;
 }
 
@@ -53,6 +54,9 @@ function resetChatContainer() {
     container.innerHTML = `
       <div class="message system">
         <div class="message-content">カンファレンスが開始されました。</div>
+      </div>
+      <div class="message system">
+        <div class="message-content system-note">※本システムは医療教育・臨床推論支援のためのシミュレーションです。最終的な診療判断は担当医療従事者が行います。</div>
       </div>
     `;
   }
@@ -91,6 +95,8 @@ async function handleSetupSubmit(e) {
   const apiKeyInput = document.getElementById('api-key-input');
   if (apiKeyInput && apiKeyInput.value.trim()) {
     localStorage.setItem('gemini_api_key', apiKeyInput.value.trim());
+  } else if (window.API && window.API.DEFAULT_API_KEY) {
+    localStorage.setItem('gemini_api_key', window.API.DEFAULT_API_KEY);
   }
 
   currentScenario = (window.SCENARIOS && window.SCENARIOS[confId]) ? window.SCENARIOS[confId] : (window.SCENARIOS ? window.SCENARIOS.nst : null);
@@ -117,21 +123,23 @@ async function handleSetupSubmit(e) {
   startConference();
 }
 
-async function handleSendMessage() {
+async function handleSendMessage(commandText = null) {
   if (isSending) return;
 
   const inputEl = document.getElementById('message-input');
   const targetEl = document.getElementById('target-select');
-  const text = inputEl ? inputEl.value.trim() : '';
+  const isCommand = typeof commandText === 'string' && commandText.length > 0;
+  const text = isCommand ? commandText : (inputEl ? inputEl.value.trim() : '');
   
   if (!text) return;
 
   const target = targetEl ? targetEl.value : '全体';
-  const apiMessage = target === '全体' ? text : `【${target}へ】${text}`;
+  // クイックコマンド（続けて・まとめて等）は宛先を付けずにそのまま送信
+  const apiMessage = (isCommand || target === '全体') ? text : `【${target}へ】${text}`;
 
   // Add user message to UI
   window.UI.addMessage('あなた', text, true);
-  if (inputEl) {
+  if (inputEl && !isCommand) {
     inputEl.value = '';
     inputEl.style.height = '40px';
   }
@@ -179,9 +187,26 @@ function setupApiKeyControls() {
   const toggleKeyBtn = document.getElementById('toggle-key-visibility-btn');
 
   if (apiKeyInput) {
-    const savedKey = localStorage.getItem('gemini_api_key');
+    let savedKey = localStorage.getItem('gemini_api_key');
+    
+    // 古いデフォルトキーが保存されていた場合は最新の共通キーに更新
+    if (savedKey && window.API && window.API.OLD_DEFAULT_KEYS && window.API.OLD_DEFAULT_KEYS.includes(savedKey.trim())) {
+      savedKey = window.API.DEFAULT_API_KEY;
+      localStorage.setItem('gemini_api_key', savedKey);
+    }
+    
+    // 保存されたキーがない場合はデフォルトキーを自動セット
+    if (!savedKey && window.API && window.API.DEFAULT_API_KEY) {
+      savedKey = window.API.DEFAULT_API_KEY;
+      localStorage.setItem('gemini_api_key', savedKey);
+    }
+
     if (savedKey) {
       apiKeyInput.value = savedKey;
+      if (saveKeyBtn) {
+        saveKeyBtn.textContent = '設定済 ✓';
+        saveKeyBtn.classList.add('saved');
+      }
     }
 
     apiKeyInput.addEventListener('input', () => {
@@ -201,8 +226,15 @@ function setupApiKeyControls() {
         saveKeyBtn.classList.add('saved');
       } else {
         localStorage.removeItem('gemini_api_key');
-        saveKeyBtn.textContent = '削除済';
-        saveKeyBtn.classList.remove('saved');
+        if (window.API && window.API.DEFAULT_API_KEY) {
+          apiKeyInput.value = window.API.DEFAULT_API_KEY;
+          localStorage.setItem('gemini_api_key', window.API.DEFAULT_API_KEY);
+          saveKeyBtn.textContent = '共通キー適用 ✓';
+          saveKeyBtn.classList.add('saved');
+        } else {
+          saveKeyBtn.textContent = '削除済';
+          saveKeyBtn.classList.remove('saved');
+        }
       }
     });
   }
@@ -260,8 +292,16 @@ function init() {
   // Send button & input handlers
   const sendBtn = document.getElementById('send-btn');
   if (sendBtn) {
-    sendBtn.addEventListener('click', handleSendMessage);
+    sendBtn.addEventListener('click', () => handleSendMessage());
   }
+
+  // Quick conference commands（続けて／反対意見／専門家追加／まとめて）
+  document.querySelectorAll('.quick-cmd').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const command = btn.getAttribute('data-command');
+      if (command) handleSendMessage(command);
+    });
+  });
   
   const inputEl = document.getElementById('message-input');
   if (inputEl) {

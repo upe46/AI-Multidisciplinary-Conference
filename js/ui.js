@@ -214,22 +214,36 @@ window.UI = {
         line = line.replace(/【UPDATE_INFO:\s*.*?】/, '').trim();
       }
 
-      // Match "[看護師]: ...", "管理栄養士: ...", "**ST**: ..." etc.
-      const match = line.match(/^\*{0,2}\[?([^\:\]\*]+)\]?\*{0,2}\s*[:：]\s*(.*)$/);
+      // Match "[看護師]: ...", "管理栄養士: ...", "**ST**: ...", "**司会AI：**" etc.
+      const match = line.match(/^\s*(\*{0,2})\[?([^\:：\]\*\[]+?)\]?\*{0,2}\s*[:：]\s*\*{0,2}\s*(.*)$/);
       if (match) {
-        const potentialSender = match[1].trim();
-        if (potentialSender.length > 0 && potentialSender.length < 25) {
+        const potentialSender = match[2].trim();
+        const isBracketed = /^\s*\*{0,2}\[/.test(line);
+        const isBold = match[1] === '**';
+        const isKnownRole = this.getRoleMeta(potentialSender).roleClass !== 'ai';
+        // 箇条書き・見出し（まとめ出力など）は発言者として扱わない
+        const looksLikeListItem = /^[-・#•\d０-９]/.test(potentialSender);
+        if (potentialSender.length > 0 && potentialSender.length < 25 && !looksLikeListItem && (isBracketed || isBold || isKnownRole)) {
           flushMessage();
           currentSender = potentialSender;
-          if (match[2]) {
-            currentMessage.push(match[2].trim());
+          let content = (match[3] || '').trim();
+          // 発言全体を囲む「」を除去
+          if (/^「[^「」]*」$/.test(content)) {
+            content = content.slice(1, -1).trim();
+          }
+          if (content) {
+            currentMessage.push(content);
           }
           continue;
         }
       }
       
-      if (line.trim() !== '') {
-        currentMessage.push(line.trim());
+      if (line.trim() !== '' && line.trim() !== '**') {
+        let content = line.trim();
+        if (/^「[^「」]*」$/.test(content)) {
+          content = content.slice(1, -1).trim();
+        }
+        currentMessage.push(content);
       }
     }
     flushMessage();
