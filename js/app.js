@@ -1,6 +1,17 @@
 let currentScenario = null;
-let isSending = false;
 let isInitialized = false;
+
+const conferenceState = {
+  sessionId: 0,
+  turnToken: 0,
+  mode: 'idle', // idle | fetching_user | fetching_auto | playing | countdown | waiting_user | intervening | paused | ended
+  autoEnabled: true,
+  consecutiveAutoBeats: 0,
+  MAX_AUTO_BEATS: 3,
+  pace: 'normal', // slow | normal | fast
+  activeAbortController: null,
+  cancelSleepFn: null
+};
 
 function getSelectedConferenceId() {
   const checked = document.querySelector('input[name="conference"]:checked');
@@ -18,7 +29,6 @@ function getSelectedDifficulty() {
 }
 
 function syncRadioCardsUI() {
-  // Update conference button styles
   document.querySelectorAll('.conf-btn').forEach(btn => {
     const radio = btn.querySelector('input[type="radio"]');
     if (radio && radio.checked) {
@@ -28,7 +38,6 @@ function syncRadioCardsUI() {
     }
   });
 
-  // Update difficulty button styles
   document.querySelectorAll('.diff-btn').forEach(btn => {
     const radio = btn.querySelector('input[type="radio"]');
     if (radio && radio.checked) {
@@ -39,13 +48,124 @@ function syncRadioCardsUI() {
   });
 }
 
+function setSendControlsLocked(locked) {
+  const sendBtn = document.getElementById('send-btn');
+  if (sendBtn) sendBtn.disabled = locked;
+  document.querySelectorAll('.quick-cmd').forEach(btn => { btn.disabled = locked; });
+}
+
 function setInputEnabled(enabled) {
   const msgInput = document.getElementById('message-input');
   const sendBtn = document.getElementById('send-btn');
   if (msgInput) msgInput.disabled = !enabled;
   if (sendBtn) sendBtn.disabled = !enabled;
   document.querySelectorAll('.quick-cmd').forEach(btn => { btn.disabled = !enabled; });
-  isSending = !enabled;
+}
+
+function getUtteranceDelay(text, index) {
+  const len = (text || '').length;
+  if (conferenceState.pace === 'slow') {
+    return (index === 0 ? 900 : 1800) + Math.min(len * 20, 2400);
+  }
+  if (conferenceState.pace === 'fast') {
+    return (index === 0 ? 350 : 600) + Math.min(len * 6, 750);
+  }
+  return (index === 0 ? 550 : 1100) + Math.min(len * 13, 1600);
+}
+
+function getBetweenBeatDelay() {
+  if (conferenceState.pace === 'slow') return 3200;
+  if (conferenceState.pace === 'fast') return 1200;
+  return 2200;
+}
+
+function cancellableSleep(ms, token, sessionId) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (conferenceState.cancelSleepFn === cancel) {
+        conferenceState.cancelSleepFn = null;
+      }
+      resolve(ok);
+    };
+    const timer = setTimeout(() => {
+      const stillValid =
+        conferenceState.sessionId === sessionId &&
+        conferenceState.turnToken === token;
+      finish(stillValid);
+    }, ms);
+    const cancel = () => {
+      clearTimeout(timer);
+      finish(false);
+    };
+    conferenceState.cancelSleepFn = cancel;
+  });
+}
+
+function cancelActiveWork({ abortFetch = true } = {}) {
+  conferenceState.turnToken += 1;
+  if (typeof conferenceState.cancelSleepFn === 'function') {
+    const cancelFn = conferenceState.cancelSleepFn;
+    conferenceState.cancelSleepFn = null;
+    cancelFn();
+  }
+  if (abortFetch && conferenceState.activeAbortController) {
+    try {
+      conferenceState.activeAbortController.abort();
+    } catch (e) {
+      // ignore
+    }
+    conferenceState.activeAbortController = null;
+  }
+  window.UI.toggleTypingIndicator(false);
+}
+
+function pauseConference(reason = 'manual') {
+  const activeModes = ['playing', 'countdown', 'fetching_auto'];
+  const isFetchingUser = conferenceState.mode === 'fetching_user';
+
+  if (isFetchingUser) {
+    // ユーザー自身が送信した直後の応答取得は中断しない
+    return;
+  }
+
+  if (activeModes.includes(conferenceState.mode)) {
+    const shouldAbortFetch = conferenceState.mode === 'fetching_auto';
+    cancelActiveWork({ abortFetch: shouldAbortFetch });
+  } else if (conferenceState.mode === 'idle') {
+    return;
+  }
+
+  if (reason === 'hand_raise' || reason === 'typing' || reason === 'voice') {
+    conferenceState.mode = 'intervening';
+    const cueMap = {
+      hand_raise: '✋ 議論を一時停止しました。質問や意見をそのまま入力して送信してください。',
+      typing: '⌨ 入力を検知して議論を一時停止しました。送信するとチームが反応します。',
+      voice: '🎙 音声入力を検知して議論を一時停止しました。話し終えたら送信してください。'
+    };
+    window.UI.updateConferenceStatus('intervening', cueMap[reason] || '議論を一時停止しました。');
+    if (reason === 'hand_raise') {
+      const msgInput = document.getElementById('message-input');
+      if (msgInput) msgInput.focus();
+    }
+  } else {
+    conferenceState.mode = 'paused';
+    conferenceState.autoEnabled = false;
+    window.UI.updateConferenceStatus('paused', '⏸ 議論を一時停止しています。「▶ 議論を再開」で続きからAI同士の討論を再開できます。');
+  }
+
+  setInputEnabled(true);
+}
+
+function resumeConference() {
+  const resumable = ['paused', 'waiting_user', 'intervening', 'ended'];
+  if (!resumable.includes(conferenceState.mode)) return;
+
+  conferenceState.autoEnabled = true;
+  conferenceState.consecutiveAutoBeats = 0;
+  runConferenceBeat(window.API.AUTO_CONTINUE_PROMPT, { isAutoContinue: true });
 }
 
 function resetChatContainer() {
@@ -53,7 +173,7 @@ function resetChatContainer() {
   if (container) {
     container.innerHTML = `
       <div class="message system">
-        <div class="message-content">カンファレンスが開始されました。</div>
+        <div class="message-content">カンファレンスが開始されました。AI専門職同士が自動で議論を進めます。いつでも「✋ 発言・介入」や入力欄から割り込んで質問・意見を伝えられます。</div>
       </div>
       <div class="message system">
         <div class="message-content system-note">※本システムは医療教育・臨床推論支援のためのシミュレーションです。最終的な診療判断は担当医療従事者が行います。</div>
@@ -62,23 +182,175 @@ function resetChatContainer() {
   }
 }
 
-async function startConference() {
-  window.UI.toggleTypingIndicator(true);
-  setInputEnabled(false);
-  try {
-    const responseText = await window.API.sendMessage(null, true);
-    window.UI.toggleTypingIndicator(false);
-    await window.UI.parseAiResponseAndAddMessages(responseText);
-    window.UI.updateStatusBar(window.API.activeModel);
+async function runConferenceBeat(promptText, options = {}) {
+  const { isInitial = false, isAutoContinue = false, isSummary = false } = options;
+
+  // 前の再生や自動取得をクリーンに中断
+  cancelActiveWork({ abortFetch: true });
+
+  const mySession = conferenceState.sessionId;
+  const myToken = conferenceState.turnToken;
+  const controller = new AbortController();
+  conferenceState.activeAbortController = controller;
+
+  const isUserInitiated = !isInitial && !isAutoContinue;
+  conferenceState.mode = isAutoContinue ? 'fetching_auto' : 'fetching_user';
+
+  if (isUserInitiated) {
+    setSendControlsLocked(true);
+    window.UI.updateConferenceStatus('thinking', 'あなたの発言を受けて、専門職チームが検討・応答を準備しています...');
+    window.UI.toggleTypingIndicator(true, '💬 専門職チームが検討中...');
+  } else if (isInitial) {
     setInputEnabled(true);
-    const msgInput = document.getElementById('message-input');
-    if (msgInput) msgInput.focus();
-  } catch (error) {
-    console.error("Conference start error:", error);
-    window.UI.toggleTypingIndicator(false);
-    window.UI.addErrorMessage("カンファレンスの開始に失敗しました: " + error.message, () => startConference());
+    window.UI.updateConferenceStatus('thinking', 'カンファレンスを開始しています...');
+    window.UI.toggleTypingIndicator(true, '💬 カンファレンスを開始しています...');
+  } else {
     setInputEnabled(true);
+    window.UI.updateConferenceStatus('running', '専門職同士で次の議論が続いています... いつでも入力や「✋ 発言・介入」で割り込めます');
+    window.UI.toggleTypingIndicator(true, '💬 専門職同士で議論が続いています...');
   }
+
+  try {
+    const result = await window.API.requestTurn(promptText, {
+      isInitial,
+      signal: controller.signal
+    });
+
+    if (conferenceState.activeAbortController === controller) {
+      conferenceState.activeAbortController = null;
+    }
+
+    if (mySession !== conferenceState.sessionId || myToken !== conferenceState.turnToken) {
+      return;
+    }
+
+    window.UI.updateStatusBar(result.model);
+    if (isUserInitiated) {
+      setSendControlsLocked(false);
+    }
+
+    const parsed = window.UI.parseAiResponse(result.rawText);
+    const messages = parsed.messages || [];
+
+    if (messages.length === 0) {
+      window.UI.toggleTypingIndicator(false);
+      conferenceState.mode = 'waiting_user';
+      window.UI.updateConferenceStatus('waiting', '💬 発言を取得できませんでした。「▶ 議論を再開」またはメッセージ送信をお試しください。');
+      return;
+    }
+
+    conferenceState.mode = 'playing';
+
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i];
+      const meta = window.UI.getRoleMeta(msg.sender);
+
+      window.UI.toggleTypingIndicator(true, `${meta.icon} ${msg.sender} が発言中...`, msg.sender);
+      window.UI.updateConferenceStatus(
+        'running',
+        `${msg.sender} が発言中... いつでも入力や「✋ 発言・介入」で割り込めます`
+      );
+
+      const delay = getUtteranceDelay(msg.text, i);
+      const completed = await cancellableSleep(delay, myToken, mySession);
+      if (!completed) {
+        // 途中で割り込み・一時停止されたため、未表示の発言は履歴に記録しない
+        return;
+      }
+
+      if (i === 0) {
+        if (isInitial) {
+          window.API.resetHistory();
+        }
+        window.API.commitTurnStart(promptText);
+      }
+
+      window.UI.toggleTypingIndicator(false);
+      window.UI.addMessage(msg.sender, msg.text, false, false);
+      window.API.appendModelUtterance(msg.sender, msg.text);
+      window.UI.ensureTargetRoleOption(msg.sender);
+
+      if (Array.isArray(msg.updateInfos)) {
+        msg.updateInfos.forEach(info => window.UI.addSidebarInfo(info));
+      }
+    }
+
+    window.UI.toggleTypingIndicator(false);
+
+    if (mySession !== conferenceState.sessionId || myToken !== conferenceState.turnToken) {
+      return;
+    }
+
+    if (isSummary) {
+      conferenceState.mode = 'ended';
+      conferenceState.consecutiveAutoBeats = 0;
+      window.UI.updateConferenceStatus(
+        'ended',
+        '📝 議論のまとめが完了しました。追加の質問や「▶ 議論を再開」で続けることもできます。'
+      );
+      return;
+    }
+
+    if (parsed.pauseForUser || !conferenceState.autoEnabled) {
+      conferenceState.mode = 'waiting_user';
+      conferenceState.consecutiveAutoBeats = 0;
+      window.UI.updateConferenceStatus(
+        'waiting',
+        '💬 あなたへの問いかけ・議論の区切りです。意見や質問を入力するか、「▶ 議論を再開」でAI同士の議論を続けられます。'
+      );
+      return;
+    }
+
+    if (conferenceState.consecutiveAutoBeats < conferenceState.MAX_AUTO_BEATS) {
+      conferenceState.mode = 'countdown';
+      window.UI.updateConferenceStatus(
+        'running',
+        '🟢 AI同士の議論が進行中... 割り込むなら今がチャンスです（入力または「✋ 発言・介入」）'
+      );
+      const waitOk = await cancellableSleep(getBetweenBeatDelay(), myToken, mySession);
+      if (!waitOk) return;
+
+      conferenceState.consecutiveAutoBeats += 1;
+      const nextPrompt =
+        conferenceState.consecutiveAutoBeats >= conferenceState.MAX_AUTO_BEATS
+          ? window.API.AUTO_CONTINUE_CHECKIN_PROMPT
+          : window.API.AUTO_CONTINUE_PROMPT;
+
+      runConferenceBeat(nextPrompt, { isAutoContinue: true });
+    } else {
+      conferenceState.mode = 'waiting_user';
+      conferenceState.consecutiveAutoBeats = 0;
+      window.UI.updateConferenceStatus(
+        'waiting',
+        '💬 一区切りつきました。あなたの意見や質問を入力するか、「▶ 議論を再開」で続きを聴けます。'
+      );
+    }
+  } catch (error) {
+    if (conferenceState.activeAbortController === controller) {
+      conferenceState.activeAbortController = null;
+    }
+    if (error.isUserAbort || mySession !== conferenceState.sessionId || myToken !== conferenceState.turnToken) {
+      return;
+    }
+    console.error("Conference beat error:", error);
+    window.UI.toggleTypingIndicator(false);
+    setInputEnabled(true);
+    conferenceState.mode = 'paused';
+    window.UI.updateConferenceStatus('paused', '⚠️ 通信エラーにより一時停止しました。再試行または再開してください。');
+
+    const errorTitle = isInitial
+      ? "カンファレンスの開始に失敗しました: "
+      : "応答の取得に失敗しました: ";
+    window.UI.addErrorMessage(errorTitle + error.message, () => {
+      runConferenceBeat(promptText, { isInitial, isAutoContinue, isSummary });
+    });
+  }
+}
+
+function startConference() {
+  conferenceState.autoEnabled = true;
+  conferenceState.consecutiveAutoBeats = 0;
+  runConferenceBeat("カンファレンスを開始してください。", { isInitial: true });
 }
 
 async function handleSetupSubmit(e) {
@@ -108,13 +380,19 @@ async function handleSetupSubmit(e) {
   const difficultyObj = currentScenario.difficulty_levels ? currentScenario.difficulty_levels[difficulty] : null;
   const difficultyName = difficultyObj ? difficultyObj.name : "初級";
 
+  // 既存セッションを完全終了してリセット
+  conferenceState.sessionId += 1;
+  cancelActiveWork({ abortFetch: true });
+
   // Reset chat and setup UI
   resetChatContainer();
   window.UI.setBadges(currentScenario.title, role, difficultyName);
   window.UI.populatePatientInfo(currentScenario);
   window.UI.populateTargetSelect(currentScenario);
+  window.UI.updateModelBadge(null);
   window.UI.setupModal();
   window.UI.showScreen('conference-screen');
+  setInputEnabled(true);
   
   // Initialize AI
   window.API.setSystemPrompt(currentScenario, role, difficulty);
@@ -124,8 +402,6 @@ async function handleSetupSubmit(e) {
 }
 
 async function handleSendMessage(commandText = null) {
-  if (isSending) return;
-
   const inputEl = document.getElementById('message-input');
   const targetEl = document.getElementById('target-select');
   const isCommand = typeof commandText === 'string' && commandText.length > 0;
@@ -133,45 +409,25 @@ async function handleSendMessage(commandText = null) {
   
   if (!text) return;
 
-  const target = targetEl ? targetEl.value : '全体';
-  // クイックコマンド（続けて・まとめて等）は宛先を付けずにそのまま送信
-  const apiMessage = (isCommand || target === '全体') ? text : `【${target}へ】${text}`;
+  // 送信中は二重送信を防止（自律議論中・再生中・カウントダウン中の割り込み送信は許可）
+  if (conferenceState.mode === 'fetching_user') return;
 
-  // Add user message to UI
+  const target = targetEl ? targetEl.value : '全体';
+  const apiMessage = (isCommand || target === '全体') ? text : `【${target}へ】${text}`;
+  const isSummary = isCommand && text === 'まとめて';
+
+  // ユーザー発言を表示
   window.UI.addMessage('あなた', text, true);
   if (inputEl && !isCommand) {
     inputEl.value = '';
     inputEl.style.height = '40px';
   }
-  
-  // Send to API
-  setInputEnabled(false);
-  window.UI.toggleTypingIndicator(true);
-  try {
-    const responseText = await window.API.sendMessage(apiMessage);
-    window.UI.toggleTypingIndicator(false);
-    await window.UI.parseAiResponseAndAddMessages(responseText);
-    setInputEnabled(true);
-    if (inputEl) inputEl.focus();
-  } catch (error) {
-    console.error("Send message error:", error);
-    window.UI.toggleTypingIndicator(false);
-    window.UI.addErrorMessage("送信に失敗しました: " + error.message, () => {
-      window.UI.toggleTypingIndicator(true);
-      setInputEnabled(false);
-      window.API.sendMessage(apiMessage).then(async resp => {
-        window.UI.toggleTypingIndicator(false);
-        await window.UI.parseAiResponseAndAddMessages(resp);
-        setInputEnabled(true);
-        if (inputEl) inputEl.focus();
-      }).catch(err => {
-        window.UI.toggleTypingIndicator(false);
-        window.UI.addErrorMessage("再試行にも失敗しました: " + err.message);
-        setInputEnabled(true);
-      });
-    });
-    setInputEnabled(true);
-  }
+
+  // 割り込み時は自動進行を継続できる状態にリセットして次のビートを実行
+  conferenceState.autoEnabled = !isSummary;
+  conferenceState.consecutiveAutoBeats = 0;
+
+  runConferenceBeat(apiMessage, { isInitial: false, isAutoContinue: false, isSummary });
 }
 
 // Textarea auto-resize
@@ -273,6 +529,9 @@ function init() {
   if (backBtn) {
     backBtn.addEventListener('click', () => {
       if (confirm('カンファレンス選択画面に戻りますか？現在の進行内容はリセットされます。')) {
+        conferenceState.sessionId += 1;
+        cancelActiveWork({ abortFetch: true });
+        conferenceState.mode = 'idle';
         window.UI.showScreen('setup-screen');
       }
     });
@@ -288,6 +547,36 @@ function init() {
   if (setupForm) {
     setupForm.addEventListener('submit', handleSetupSubmit);
   }
+
+  // Intervention & auto-discussion controls
+  const interveneBtn = document.getElementById('btn-intervene');
+  if (interveneBtn) {
+    interveneBtn.addEventListener('click', () => {
+      pauseConference('hand_raise');
+    });
+  }
+
+  const toggleAutoBtn = document.getElementById('btn-toggle-auto');
+  if (toggleAutoBtn) {
+    toggleAutoBtn.addEventListener('click', () => {
+      const activeModes = ['playing', 'countdown', 'fetching_auto', 'fetching_user'];
+      if (activeModes.includes(conferenceState.mode)) {
+        pauseConference('manual');
+      } else {
+        resumeConference();
+      }
+    });
+  }
+
+  document.querySelectorAll('.pace-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const newPace = btn.getAttribute('data-pace');
+      if (!newPace) return;
+      conferenceState.pace = newPace;
+      document.querySelectorAll('.pace-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+  });
   
   // Send button & input handlers
   const sendBtn = document.getElementById('send-btn');
@@ -295,7 +584,7 @@ function init() {
     sendBtn.addEventListener('click', () => handleSendMessage());
   }
 
-  // Quick conference commands（続けて／反対意見／専門家追加／まとめて）
+  // Quick conference commands（反対意見／専門家追加／まとめて）
   document.querySelectorAll('.quick-cmd').forEach(btn => {
     btn.addEventListener('click', () => {
       const command = btn.getAttribute('data-command');
@@ -311,13 +600,21 @@ function init() {
         handleSendMessage();
       }
     });
-    inputEl.addEventListener('input', () => autoResize(inputEl));
+    inputEl.addEventListener('input', () => {
+      autoResize(inputEl);
+      if (
+        inputEl.value.trim().length > 0 &&
+        ['playing', 'countdown', 'fetching_auto'].includes(conferenceState.mode)
+      ) {
+        pauseConference('typing');
+      }
+    });
   }
 
-  // Setup Speech input
+  // Setup Speech input（音声入力開始時に自動で議論を一時停止）
   const micBtn = document.getElementById('mic-btn');
   if (micBtn && inputEl && window.SpeechInput) {
-    new window.SpeechInput(inputEl, micBtn);
+    new window.SpeechInput(inputEl, micBtn, () => pauseConference('voice'));
   }
 
   // Initial sync of button UI

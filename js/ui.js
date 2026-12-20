@@ -1,4 +1,6 @@
 window.UI = {
+  addedSidebarInfos: new Set(),
+
   showScreen(screenId) {
     document.querySelectorAll('.screen').forEach(screen => {
       screen.classList.remove('active');
@@ -110,6 +112,61 @@ window.UI = {
     }
   },
 
+  ensureTargetRoleOption(sender) {
+    if (!sender || sender === 'AI') return;
+    const targetSelect = document.getElementById('target-select');
+    if (!targetSelect) return;
+
+    const existingValues = Array.from(targetSelect.options).map(o => o.value);
+    const alreadyExists = existingValues.some(val => {
+      if (val === '全体') return false;
+      return val === sender || sender.includes(val) || val.includes(sender);
+    });
+    if (alreadyExists) return;
+
+    const meta = this.getRoleMeta(sender);
+    const option = document.createElement('option');
+    option.value = sender;
+    option.textContent = `${meta.icon} ${sender}`;
+    targetSelect.appendChild(option);
+  },
+
+  highlightSpeaker(sender) {
+    const cards = document.querySelectorAll('.character-card');
+    cards.forEach(card => card.classList.remove('speaking'));
+    if (!sender) return;
+
+    const senderClass = this.getRoleMeta(sender).roleClass;
+    let matchedCard = null;
+
+    for (const card of cards) {
+      const roleAttr = card.getAttribute('data-role') || '';
+      const nameAttr = card.getAttribute('data-name') || '';
+      const surname = nameAttr ? nameAttr.split(/\s+/)[0] : '';
+      if (
+        (roleAttr && (sender === roleAttr || sender.includes(roleAttr) || roleAttr.includes(sender))) ||
+        (surname && sender.includes(surname))
+      ) {
+        matchedCard = card;
+        break;
+      }
+    }
+
+    if (!matchedCard && senderClass && senderClass !== 'ai') {
+      for (const card of cards) {
+        const roleAttr = card.getAttribute('data-role') || '';
+        if (this.getRoleMeta(roleAttr).roleClass === senderClass) {
+          matchedCard = card;
+          break;
+        }
+      }
+    }
+
+    if (matchedCard) {
+      matchedCard.classList.add('speaking');
+    }
+  },
+
   addMessage(sender, text, isUser = false, isSystem = false) {
     const container = document.getElementById('chat-container');
     const msgDiv = document.createElement('div');
@@ -190,29 +247,39 @@ window.UI = {
     container.scrollTop = container.scrollHeight;
   },
 
-  async parseAiResponseAndAddMessages(aiResponseText) {
-    const lines = aiResponseText.split('\n');
+  parseAiResponse(aiResponseText) {
+    const rawText = String(aiResponseText || '');
+    const pauseForUser = /【PAUSE_FOR_USER】/.test(rawText);
+    const cleanedText = rawText.replace(/【PAUSE_FOR_USER】/g, '');
+    const lines = cleanedText.split('\n');
     const messageList = [];
     let currentSender = "AI";
     let currentMessage = [];
+    let currentUpdateInfos = [];
     
     const flushMessage = () => {
-      if (currentMessage.length > 0) {
-        messageList.push({
-          sender: currentSender,
-          text: currentMessage.join('\n')
-        });
+      if (currentMessage.length > 0 || currentUpdateInfos.length > 0) {
+        if (currentMessage.length > 0) {
+          messageList.push({
+            sender: currentSender,
+            text: currentMessage.join('\n'),
+            updateInfos: currentUpdateInfos
+          });
+        }
         currentMessage = [];
+        currentUpdateInfos = [];
       }
     };
 
     for (let line of lines) {
-      // コマンドのパース（追加情報があればサイドバーに反映）
-      const updateMatch = line.match(/【UPDATE_INFO:\s*(.*?)】/);
-      if (updateMatch) {
-        this.addSidebarInfo(updateMatch[1].trim());
-        line = line.replace(/【UPDATE_INFO:\s*.*?】/, '').trim();
+      // コマンドのパース（副作用はこの段階では実行せず、各発言に紐づける）
+      const updateRegex = /【UPDATE_INFO:\s*(.*?)】/g;
+      let updateMatch;
+      while ((updateMatch = updateRegex.exec(line)) !== null) {
+        const info = (updateMatch[1] || '').trim();
+        if (info) currentUpdateInfos.push(info);
       }
+      line = line.replace(/【UPDATE_INFO:\s*.*?】/g, '').trim();
 
       // Match "[看護師]: ...", "管理栄養士: ...", "**ST**: ...", "**司会AI：**" etc.
       const match = line.match(/^\s*(\*{0,2})\[?([^\:：\]\*\[]+?)\]?\*{0,2}\s*[:：]\s*\*{0,2}\s*(.*)$/);
@@ -248,21 +315,35 @@ window.UI = {
     }
     flushMessage();
 
-    // 0.5〜0.8秒（650ms）の間隔で順番に発言を表示する
-    for (let i = 0; i < messageList.length; i++) {
-      const msg = messageList[i];
-      this.toggleTypingIndicator(true);
+    return { messages: messageList, pauseForUser };
+  },
+
+  async parseAiResponseAndAddMessages(aiResponseText) {
+    const { messages } = this.parseAiResponse(aiResponseText);
+
+    // 後方互換: 一括再生する場合
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i];
+      const meta = this.getRoleMeta(msg.sender);
+      this.toggleTypingIndicator(true, `${meta.icon} ${msg.sender} が発言中...`, msg.sender);
       const delay = i === 0 ? 300 : 650;
       await new Promise(resolve => setTimeout(resolve, delay));
       this.toggleTypingIndicator(false);
       this.addMessage(msg.sender, msg.text, false, false);
+      this.ensureTargetRoleOption(msg.sender);
+      (msg.updateInfos || []).forEach(info => this.addSidebarInfo(info));
     }
   },
 
-  toggleTypingIndicator(show) {
+  toggleTypingIndicator(show, speakerLabel = null, highlightRole = null) {
     const indicator = document.getElementById('typing-indicator');
+    const speakerEl = document.getElementById('typing-speaker');
     const container = document.getElementById('chat-container');
     
+    if (speakerEl) {
+      speakerEl.textContent = (show && speakerLabel) ? speakerLabel : '';
+    }
+
     if (indicator) {
       if (show) {
         indicator.classList.remove('hidden');
@@ -270,12 +351,75 @@ window.UI = {
         indicator.classList.add('hidden');
       }
     }
+
+    this.highlightSpeaker(show ? (highlightRole || null) : null);
+
     if (container) {
       container.scrollTop = container.scrollHeight;
     }
   },
 
+  updateConferenceStatus(state, cueText = '') {
+    const pill = document.getElementById('conference-live-status');
+    const textEl = document.getElementById('live-status-text');
+    const cueEl = document.getElementById('conference-cue-text');
+    const interveneBtn = document.getElementById('btn-intervene');
+    const toggleBtn = document.getElementById('btn-toggle-auto');
+
+    const labels = {
+      running: '議論進行中',
+      thinking: '発言準備中',
+      waiting: 'あなたの発言チャンス',
+      intervening: '介入待機中',
+      paused: '一時停止中',
+      ended: 'まとめ完了'
+    };
+
+    if (pill) {
+      pill.className = `live-status-pill ${state || 'paused'}`;
+    }
+    if (textEl) {
+      textEl.textContent = labels[state] || '準備中';
+    }
+    if (cueEl && typeof cueText === 'string') {
+      cueEl.textContent = cueText;
+    }
+
+    const isActive = state === 'running' || state === 'thinking';
+    if (interveneBtn) {
+      interveneBtn.classList.toggle('active-pulse', isActive);
+    }
+    if (toggleBtn) {
+      if (isActive) {
+        toggleBtn.textContent = '⏸ 一時停止';
+        toggleBtn.classList.remove('resume');
+        toggleBtn.title = 'AI同士の自律議論を一時停止';
+      } else {
+        toggleBtn.textContent = '▶ 議論を再開';
+        toggleBtn.classList.add('resume');
+        toggleBtn.title = 'AI同士の自律議論を再開';
+      }
+    }
+  },
+
+  updateModelBadge(modelName) {
+    const badge = document.getElementById('active-model-badge');
+    if (!badge) return;
+    if (!modelName) {
+      badge.classList.add('hidden');
+      badge.textContent = '';
+      return;
+    }
+    const displayName = (window.API && window.API.getModelDisplayName)
+      ? window.API.getModelDisplayName(modelName)
+      : modelName;
+    badge.textContent = `⚡ ${displayName}`;
+    badge.title = `使用モデル: ${modelName}`;
+    badge.classList.remove('hidden');
+  },
+
   updateStatusBar(modelName) {
+    this.updateModelBadge(modelName);
     const bar = document.getElementById('status-bar');
     if (bar) {
       bar.style.display = 'none';
@@ -286,11 +430,13 @@ window.UI = {
     const container = document.getElementById('patient-info-content');
     if (!container) return;
 
+    this.addedSidebarInfos = new Set();
+
     const p = scenario.patient || {};
     const aiRoles = scenario.ai_roles || [];
     
     const rolesHtml = aiRoles.map(r => `
-      <div class="character-card">
+      <div class="character-card" data-role="${r.role || ''}" data-name="${r.name || ''}">
         <div class="character-header">
           <span class="character-icon">${r.icon || '💬'}</span>
           <div class="character-titles">
@@ -330,10 +476,16 @@ window.UI = {
   },
 
   addSidebarInfo(infoText) {
+    const cleanText = String(infoText || '').trim();
+    if (!cleanText) return;
+    const normKey = cleanText.replace(/\s+/g, '');
+    if (this.addedSidebarInfos.has(normKey)) return;
+    this.addedSidebarInfos.add(normKey);
+
     const list = document.getElementById('patient-dynamic-info-list');
     if (list) {
       const li = document.createElement('li');
-      li.textContent = infoText;
+      li.textContent = cleanText;
       li.style.color = '#d73a49';
       li.style.fontWeight = 'bold';
       li.style.opacity = '0';

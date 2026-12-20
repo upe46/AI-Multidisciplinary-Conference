@@ -1,7 +1,8 @@
 window.SpeechInput = class SpeechInput {
-  constructor(inputElement, micButtonElement) {
+  constructor(inputElement, micButtonElement, onRecordingStart = null) {
     this.inputElement = inputElement;
     this.micButtonElement = micButtonElement;
+    this.onRecordingStart = onRecordingStart;
     this.isRecording = false;
     
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -13,8 +14,11 @@ window.SpeechInput = class SpeechInput {
 
       this.recognition.onstart = () => {
         this.isRecording = true;
-        this.micButtonElement.classList.add('active');
+        this.micButtonElement.classList.add('active', 'recording');
         this.inputElement.placeholder = "音声を聞き取り中...";
+        if (typeof this.onRecordingStart === 'function') {
+          this.onRecordingStart();
+        }
       };
 
       this.recognition.onresult = (event) => {
@@ -41,14 +45,14 @@ window.SpeechInput = class SpeechInput {
         this.stop();
         this.inputElement.placeholder = "音声認識エラーが発生しました";
         setTimeout(() => {
-          this.inputElement.placeholder = "メッセージを入力... (他職種への質問、意見など)";
+          this.inputElement.placeholder = "割り込んで質問・意見を入力...（入力すると議論が一時停止します）";
         }, 3000);
       };
 
       this.recognition.onend = () => {
         this.isRecording = false;
-        this.micButtonElement.classList.remove('active');
-        this.inputElement.placeholder = "メッセージを入力... (他職種への質問、意見など)";
+        this.micButtonElement.classList.remove('active', 'recording');
+        this.inputElement.placeholder = "割り込んで質問・意見を入力...（入力すると議論が一時停止します）";
       };
 
       this.micButtonElement.addEventListener('click', () => {

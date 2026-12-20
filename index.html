@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI模擬多職種カンファレンスルーム</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=4">
 </head>
 <body>
   <div id="app">
@@ -143,6 +143,13 @@
             <span id="current-difficulty-badge" class="badge outline"></span>
           </div>
         </div>
+        <div class="header-right">
+          <span id="conference-live-status" class="live-status-pill paused" aria-live="polite">
+            <span class="live-dot"></span>
+            <span id="live-status-text">準備中</span>
+          </span>
+          <span id="active-model-badge" class="model-badge hidden" title="使用中のGemini APIモデル"></span>
+        </div>
       </header>
 
       <div class="conference-layout">
@@ -165,19 +172,33 @@
           </div>
 
           <div id="typing-indicator" class="typing-indicator hidden">
-            <span></span><span></span><span></span>
+            <span id="typing-speaker" class="typing-speaker"></span>
+            <div class="typing-dots"><span></span><span></span><span></span></div>
           </div>
 
           <div id="status-bar" class="status-bar"></div>
 
           <footer class="chat-input-area glass-panel">
+            <div class="intervention-bar" id="intervention-bar">
+              <div class="intervention-cue">
+                <span id="conference-cue-text">カンファレンスを準備しています...</span>
+              </div>
+              <div class="intervention-controls">
+                <button type="button" id="btn-intervene" class="btn-intervene" title="進行中の議論を一時停止して発言・質問する">✋ 発言・介入</button>
+                <button type="button" id="btn-toggle-auto" class="btn-toggle-auto" title="AI同士の自律議論を一時停止／再開">⏸ 一時停止</button>
+                <div class="pace-control" role="group" aria-label="進行ペース">
+                  <button type="button" class="pace-btn" data-pace="slow" title="ゆっくり（読みやすく介入しやすい）">遅</button>
+                  <button type="button" class="pace-btn active" data-pace="normal" title="標準ペース">標準</button>
+                  <button type="button" class="pace-btn" data-pace="fast" title="速めペース">速</button>
+                </div>
+              </div>
+            </div>
             <div class="chat-input-header">
               <span class="target-label">相手:</span>
               <select id="target-select" class="target-select">
                 <!-- Populated dynamically via JS -->
               </select>
               <div class="quick-commands" role="group" aria-label="カンファレンス操作">
-                <button type="button" id="cmd-continue-btn" class="quick-cmd" data-command="続けて" title="直前の議論から再開">▶ 続けて</button>
                 <button type="button" id="cmd-objection-btn" class="quick-cmd" data-command="反対意見" title="現在の結論への反証・別解釈を検討">⚖ 反対意見</button>
                 <button type="button" id="cmd-add-expert-btn" class="quick-cmd" data-command="専門家追加" title="必要な専門職AIを追加">＋ 専門家追加</button>
                 <button type="button" id="cmd-summary-btn" class="quick-cmd summary" data-command="まとめて" title="議論を終了し合意事項・未解決事項を整理">📝 まとめて</button>
@@ -187,7 +208,7 @@
               <button id="mic-btn" class="btn-icon" title="音声入力">
                 <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg>
               </button>
-              <textarea id="message-input" rows="1" placeholder="メッセージを入力..."></textarea>
+              <textarea id="message-input" rows="1" placeholder="割り込んで質問・意見を入力...（入力すると議論が一時停止します）"></textarea>
               <button id="send-btn" class="btn-icon" title="送信">
                 <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
               </button>
@@ -198,10 +219,10 @@
     </div>
   </div>
 
-  <script src="js/scenarios.js?v=3"></script>
-  <script src="js/api.js?v=3"></script>
-  <script src="js/speech.js?v=3"></script>
-  <script src="js/ui.js?v=3"></script>
-  <script src="js/app.js?v=3"></script>
+  <script src="js/scenarios.js?v=4"></script>
+  <script src="js/api.js?v=4"></script>
+  <script src="js/speech.js?v=4"></script>
+  <script src="js/ui.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>
